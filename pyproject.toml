@@ -1,0 +1,30 @@
+[project]
+name = "clockin-tracker"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Markos Narinian", email = "manarinian@gmail.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "jsonschema>=4.26.0",
+    "platformdirs>=4.10.0",
+    "rich>=15.0.0",
+    "typer>=0.26.8",
+]
+
+[project.scripts]
+clockin = "clockin:main"
+
+[build-system]
+requires = ["uv_build>=0.11.3,<0.12.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "clockin"
+
+[dependency-groups]
+dev = [
+    "ruff>=0.15.20",
+]

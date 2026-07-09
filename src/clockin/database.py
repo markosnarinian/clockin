@@ -1,0 +1,209 @@
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
+
+import platformdirs
+
+from clockin import APP_NAME, AUTHOR
+from clockin.exceptions import (
+    ActiveSessionError,
+    NoActiveSessionError,
+    NoSessionError,
+)
+
+SCHEMA_VERSION = "1.0"
+SCHEMA = """
+CREATE TABLE sessions (
+    id TEXT PRIMARY KEY,
+    project TEXT NOT NULL,
+    started_at INTEGER NOT NULL,
+    stopped_at INTEGER,
+    canceled_at INTEGER
+)
+"""
+DATABASE = f"clockin.v{SCHEMA_VERSION}.db"
+
+
+@dataclass(frozen=True)
+class Session:
+    id: str
+    project: str
+    started_at: datetime
+    stopped_at: datetime | None
+
+
+def _to_timestamp(value: datetime | timedelta | None) -> int:
+    now = datetime.now(timezone.utc)
+
+    if value is None:
+        return int(now.timestamp())
+    elif isinstance(value, datetime):
+        raise TypeError("datetime is not supported yet")
+    elif isinstance(value, timedelta):
+        raise TypeError("timedelta is not supported yet")
+
+
+class Connection:
+    def __init__(self, close_on_exit: bool = True):
+        user_data_path = platformdirs.user_data_path(
+            appauthor=AUTHOR,
+            appname=APP_NAME,
+            ensure_exists=True,
+        )
+        database_path = user_data_path / DATABASE
+        database_exists = database_path.exists() and database_path.is_file()
+        self.__close_on_exit = close_on_exit
+        self._connection = sqlite3.connect(database_path)
+        if not database_exists:
+            self._connection.executescript(SCHEMA)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        if exc_type is None:
+            self._connection.commit()
+        else:
+            self._connection.rollback()
+
+        if self.__close_on_exit:
+            self.close()
+        return False
+
+    def close(self):
+        self._connection.close()
+
+    def _build_session(self, result) -> Session:
+        session = Session(
+            id=result[0],
+            project=result[1],
+            started_at=datetime.fromtimestamp(result[2], timezone.utc),
+            stopped_at=(
+                datetime.fromtimestamp(result[3], timezone.utc)
+                if result[3] is not None
+                else None
+            ),
+        )
+        return session
+
+    def get_session_by_id(self, session_id: str) -> Session | None:
+        cursor = self._connection.execute(
+            """
+            SELECT id, project, started_at, stopped_at, canceled_at
+            FROM sessions
+            WHERE id = ?
+            """,
+            (session_id,),
+        )
+        result = cursor.fetchone()
+        if result is not None:
+            result = self._build_session(result)
+        return result
+
+    def get_active_session(self) -> Session | None:
+        cursor = self._connection.execute(
+            """
+                SELECT id, project, started_at, stopped_at, canceled_at
+                FROM sessions
+                WHERE stopped_at IS NULL AND canceled_at IS NULL
+                ORDER BY started_at DESC
+                LIMIT 1
+                """
+        )
+        result = cursor.fetchone()
+        if result is not None:
+            result = self._build_session(result)
+        return result
+
+    def get_last_session(self) -> Session | None:
+        cursor = self._connection.execute(
+            """
+                SELECT id, project, started_at, stopped_at, canceled_at
+                FROM sessions
+                ORDER BY started_at DESC
+                LIMIT 1
+                """
+        )
+        result = cursor.fetchone()
+        if result is not None:
+            result = self._build_session(result)
+        return result
+
+    def start_session(
+        self,
+        project: str,
+        datetime: datetime | timedelta | None = None,
+    ) -> Session:
+        active_session = self.get_active_session()
+        if active_session is not None:
+            raise ActiveSessionError
+
+        cursor = self._connection.execute(
+            """
+            INSERT INTO sessions (id, project, started_at)
+            VALUES (?, ?, ?)
+            RETURNING id, project, started_at, stopped_at, canceled_at
+            """,
+            (str(uuid4()), project, _to_timestamp(datetime)),
+        )
+        result = cursor.fetchone()
+        session = self._build_session(result)
+        return session
+
+    def stop_session(
+        self,
+        datetime: datetime | timedelta | None = None,
+    ) -> Session:
+        session = self.get_active_session()
+        if session is None:
+            raise NoActiveSessionError
+        cursor = self._connection.execute(
+            """
+            UPDATE sessions
+            SET stopped_at = ?
+            WHERE id = ?
+            RETURNING id, project, started_at, stopped_at, canceled_at
+            """,
+            (_to_timestamp(datetime), session.id),
+        )
+        result = cursor.fetchone()
+        session = self._build_session(result)
+        return session
+
+    def resume_session(
+        self,
+    ):
+        last_session = self.get_last_session()
+        if last_session is None:
+            raise NoSessionError
+        if last_session.stopped_at is None:
+            raise ActiveSessionError
+
+        cursor = self._connection.execute(
+            """
+            UPDATE sessions
+            SET stopped_at = NULL
+            WHERE id = ?
+            RETURNING id, project, started_at, stopped_at, canceled_at
+            """,
+            (last_session.id,),
+        )
+        result = cursor.fetchone()
+        session = self._build_session(result)
+        return session
+
+    def discard_session(
+        self,
+    ):
+        active_session = self.get_active_session()
+        if active_session is None:
+            raise NoActiveSessionError
+
+        self._connection.execute(
+            """
+            DELETE FROM sessions
+            WHERE id = ?
+            """,
+            (active_session.id,),
+        )

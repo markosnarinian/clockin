@@ -129,6 +129,21 @@ class Connection:
             result = self._build_session(result)
         return result
 
+    def get_sessions(self, project: str | None = None) -> list[Session]:
+        query = """
+        SELECT id, project, started_at, stopped_at
+        FROM sessions
+        """
+        parameters = ()
+        if project is not None:
+            query += "\nWHERE project = ?"
+            parameters = (project,)
+        query += "\nORDER BY started_at ASC"
+
+        cursor = self._connection.execute(query, parameters)
+        sessions = [self._build_session(row) for row in cursor.fetchall()]
+        return sessions
+
     def start_session(
         self,
         project: str,

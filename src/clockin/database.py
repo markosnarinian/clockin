@@ -18,8 +18,7 @@ CREATE TABLE sessions (
     id TEXT PRIMARY KEY,
     project TEXT NOT NULL,
     started_at INTEGER NOT NULL,
-    stopped_at INTEGER,
-    canceled_at INTEGER
+    stopped_at INTEGER
 )
 """
 DATABASE = f"clockin.v{SCHEMA_VERSION}.db"
@@ -90,7 +89,7 @@ class Connection:
     def get_session_by_id(self, session_id: str) -> Session | None:
         cursor = self._connection.execute(
             """
-            SELECT id, project, started_at, stopped_at, canceled_at
+            SELECT id, project, started_at, stopped_at
             FROM sessions
             WHERE id = ?
             """,
@@ -104,9 +103,9 @@ class Connection:
     def get_active_session(self) -> Session | None:
         cursor = self._connection.execute(
             """
-                SELECT id, project, started_at, stopped_at, canceled_at
+                SELECT id, project, started_at, stopped_at
                 FROM sessions
-                WHERE stopped_at IS NULL AND canceled_at IS NULL
+                WHERE stopped_at IS NULL
                 ORDER BY started_at DESC
                 LIMIT 1
                 """
@@ -119,7 +118,7 @@ class Connection:
     def get_last_session(self) -> Session | None:
         cursor = self._connection.execute(
             """
-                SELECT id, project, started_at, stopped_at, canceled_at
+                SELECT id, project, started_at, stopped_at
                 FROM sessions
                 ORDER BY started_at DESC
                 LIMIT 1
@@ -143,7 +142,7 @@ class Connection:
             """
             INSERT INTO sessions (id, project, started_at)
             VALUES (?, ?, ?)
-            RETURNING id, project, started_at, stopped_at, canceled_at
+            RETURNING id, project, started_at, stopped_at
             """,
             (str(uuid4()), project, _to_timestamp(datetime)),
         )
@@ -163,7 +162,7 @@ class Connection:
             UPDATE sessions
             SET stopped_at = ?
             WHERE id = ?
-            RETURNING id, project, started_at, stopped_at, canceled_at
+            RETURNING id, project, started_at, stopped_at
             """,
             (_to_timestamp(datetime), session.id),
         )
@@ -185,7 +184,7 @@ class Connection:
             UPDATE sessions
             SET stopped_at = NULL
             WHERE id = ?
-            RETURNING id, project, started_at, stopped_at, canceled_at
+            RETURNING id, project, started_at, stopped_at
             """,
             (last_session.id,),
         )

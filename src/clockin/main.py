@@ -16,6 +16,7 @@ from clockin.exceptions import (
     NoSessionError,
 )
 from clockin.helpers import (
+    Period,
     _clip_sessions,
     _format_duration,
     _format_seconds,
@@ -293,8 +294,13 @@ def report(
         "--last",
         help="Only count time from the last N days/weeks, e.g. 30d or 8w.",
     ),
+    this: Period | None = typer.Option(
+        None,
+        "--this",
+        help="Only count time from the current day, week, month, or year.",
+    ),
 ):
-    window_start, window_end = _resolve_window(since, until, last)
+    window_start, window_end = _resolve_window(since, until, last, this)
     window_active = window_start is not None or window_end is not None
 
     with Connection() as connection:

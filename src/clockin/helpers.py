@@ -2,6 +2,7 @@ import re
 from collections import defaultdict
 from dataclasses import replace
 from datetime import date, datetime, time, timedelta, timezone
+from enum import Enum
 from typing import Literal
 
 import typer
@@ -9,6 +10,13 @@ import typer
 from clockin.database import Session
 
 LAST_PATTERN = re.compile(r"^(\d+)([dw])$")
+
+
+class Period(str, Enum):
+    DAY = "day"
+    WEEK = "week"
+    MONTH = "month"
+    YEAR = "year"
 
 
 def _format_seconds(total_seconds: float) -> str:
@@ -66,8 +74,27 @@ def _resolve_window(
     since: str | None,
     until: str | None,
     last: str | None,
+    this: Period | None = None,
 ) -> tuple[datetime | None, datetime | None]:
-    """Translate --since/--until/--last into a [start, end) datetime window."""
+    """Translate --since/--until/--last/--this into a [start, end) datetime
+    window."""
+    if this is not None:
+        if since is not None or until is not None or last is not None:
+            raise typer.BadParameter(
+                "--this cannot be combined with --since/--until/--last"
+            )
+        today = date.today()
+        match this:
+            case Period.DAY:
+                start_day = today
+            case Period.WEEK:
+                start_day = today - timedelta(days=today.weekday())
+            case Period.MONTH:
+                start_day = today.replace(day=1)
+            case Period.YEAR:
+                start_day = today.replace(month=1, day=1)
+        return _local_midnight(start_day), datetime.now(timezone.utc)
+
     if last is not None:
         if since is not None or until is not None:
             raise typer.BadParameter("--last cannot be combined with --since/--until")

@@ -16,6 +16,7 @@ class Period(str, Enum):
     DAY = "day"
     WEEK = "week"
     MONTH = "month"
+    QUARTER = "quarter"
     YEAR = "year"
 
 
@@ -91,6 +92,9 @@ def _resolve_window(
                 start_day = today - timedelta(days=today.weekday())
             case Period.MONTH:
                 start_day = today.replace(day=1)
+            case Period.QUARTER:
+                quarter_month = today.month - (today.month - 1) % 3
+                start_day = today.replace(month=quarter_month, day=1)
             case Period.YEAR:
                 start_day = today.replace(month=1, day=1)
         return _local_midnight(start_day), datetime.now(timezone.utc)

@@ -1,9 +1,6 @@
-import re
 from collections import defaultdict
-from dataclasses import replace
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from enum import Enum
-from typing import Literal
 
 import typer
 from rich.console import Console, Group
@@ -17,6 +14,15 @@ from clockin.exceptions import (
     ActiveSessionError,
     NoActiveSessionError,
     NoSessionError,
+)
+from clockin.helpers import (
+    _clip_sessions,
+    _format_duration,
+    _format_seconds,
+    _format_time,
+    _resolve_window,
+    _seconds_per_day,
+    _session_seconds,
 )
 
 HEATMAP_EMPTY = "grey23"
@@ -34,44 +40,6 @@ class Feedback(Enum):
     DISCARD = "discard"
     STOP = "stop"
     STATUS = "status"
-
-
-def _format_seconds(total_seconds: float) -> str:
-    total_seconds = max(0, int(total_seconds))
-    days, remainder = divmod(total_seconds, 86400)
-    hours, remainder = divmod(remainder, 3600)
-    minutes, seconds = divmod(remainder, 60)
-
-    parts = []
-    if days:
-        parts.append(f"{days}d")
-    if hours:
-        parts.append(f"{hours}h")
-    if minutes:
-        parts.append(f"{minutes}m")
-    if not parts:
-        parts.append(f"{seconds}s")
-    return "".join(parts)
-
-
-def _format_duration(start: datetime, end: datetime | None = None) -> str:
-    end = end or datetime.now(timezone.utc)
-    return _format_seconds((end - start).total_seconds())
-
-
-def _format_time(value: datetime | Literal["now"] | None) -> str:
-    if value is None:
-        return "—"
-
-    if isinstance(value, datetime):
-        local_value = value.astimezone()
-        now = datetime.now(timezone.utc)
-        distance = _format_duration(min(value, now), max(value, now))
-        relative = f"{distance} ago"
-    else:
-        local_value = datetime.now()
-        relative = "now"
-    return f"{local_value:%b %-d, %Y %-I:%M %p} ([dim white]{relative}[/])"
 
 
 def _show_feedback(feedback: Feedback, *, session: Session | None):
@@ -190,109 +158,6 @@ def discard():
         raise typer.Exit()
 
     _show_feedback(Feedback.DISCARD, session=session)
-
-
-LAST_PATTERN = re.compile(r"^(\d+)([dw])$")
-
-
-def _parse_iso_date(value: str, flag: str) -> date:
-    try:
-        return datetime.strptime(value, "%Y-%m-%d").date()
-    except ValueError:
-        raise typer.BadParameter(
-            f"Invalid date '{value}' for {flag}; expected YYYY-MM-DD."
-        )
-
-
-def _local_midnight(day: date) -> datetime:
-    return datetime.combine(day, time()).astimezone()
-
-
-def _resolve_window(
-    since: str | None,
-    until: str | None,
-    last: str | None,
-) -> tuple[datetime | None, datetime | None]:
-    """Translate --since/--until/--last into a [start, end) datetime window."""
-    if last is not None:
-        if since is not None or until is not None:
-            raise typer.BadParameter("--last cannot be combined with --since/--until")
-        match = LAST_PATTERN.match(last)
-        if match is None or int(match.group(1)) < 1:
-            raise typer.BadParameter(
-                f"Invalid duration '{last}' for --last; expected e.g. 30d or 8w."
-            )
-        count, unit = int(match.group(1)), match.group(2)
-        days = count * 7 if unit == "w" else count
-        start_day = date.today() - timedelta(days=days - 1)
-        return _local_midnight(start_day), datetime.now(timezone.utc)
-
-    since_day = _parse_iso_date(since, "--since") if since is not None else None
-    until_day = _parse_iso_date(until, "--until") if until is not None else None
-    if since_day is not None and until_day is not None and since_day > until_day:
-        raise typer.BadParameter(
-            f"--since ({since_day}) must not be after --until ({until_day})."
-        )
-    start = _local_midnight(since_day) if since_day is not None else None
-    end = (
-        _local_midnight(until_day + timedelta(days=1))
-        if until_day is not None
-        else None
-    )
-    return start, end
-
-
-def _clip_sessions(
-    sessions: list[Session],
-    start: datetime | None,
-    end: datetime | None,
-) -> list[Session]:
-    """Drop sessions outside [start, end) and clamp partially overlapping ones."""
-    now = datetime.now(timezone.utc)
-    clipped: list[Session] = []
-    for session in sessions:
-        stopped_at = session.stopped_at
-        if stopped_at is None:
-            stopped_at = now if end is None else min(now, end)
-        if (start is not None and stopped_at <= start) or (
-            end is not None and session.started_at >= end
-        ):
-            continue
-        started_at = session.started_at
-        if start is not None and started_at < start:
-            started_at = start
-        if end is not None and stopped_at > end:
-            stopped_at = end
-        if started_at == session.started_at and stopped_at == session.stopped_at:
-            clipped.append(session)
-        else:
-            clipped.append(
-                replace(session, started_at=started_at, stopped_at=stopped_at)
-            )
-    return clipped
-
-
-def _session_seconds(session: Session, now: datetime) -> float:
-    end = session.stopped_at or now
-    return max(0.0, (end - session.started_at).total_seconds())
-
-
-def _seconds_per_day(sessions: list[Session]) -> dict[date, float]:
-    """Bucket session time into local-time calendar days, splitting sessions
-    that span midnight."""
-    now = datetime.now(timezone.utc)
-    buckets: defaultdict[date, float] = defaultdict(float)
-    for session in sessions:
-        cursor = session.started_at.astimezone()
-        end = (session.stopped_at or now).astimezone()
-        while cursor < end:
-            next_midnight = (cursor + timedelta(days=1)).replace(
-                hour=0, minute=0, second=0, microsecond=0
-            )
-            chunk_end = min(end, next_midnight)
-            buckets[cursor.date()] += (chunk_end - cursor).total_seconds()
-            cursor = chunk_end
-    return buckets
 
 
 def _render_summary(

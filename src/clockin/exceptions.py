@@ -24,3 +24,7 @@ class NoSessionError(ClockinError):
 
 class InvalidConfigurationError(ClockinError):
     pass
+
+
+class NoSuchSessionError(ClockinError):
+    pass

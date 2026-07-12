@@ -10,6 +10,7 @@ from clockin.exceptions import (
     ActiveSessionError,
     NoActiveSessionError,
     NoSessionError,
+    NoSuchSessionError,
 )
 
 SCHEMA_VERSION = "1.0"
@@ -206,6 +207,17 @@ class Connection:
         result = cursor.fetchone()
         session = self._build_session(result)
         return session
+
+    def remove_session(self, session_id: str):
+        cursor = self._connection.execute(
+            """
+            DELETE FROM sessions
+            WHERE id = ?
+            """,
+            (session_id,),
+        )
+        if cursor.rowcount == 0:
+            raise NoSuchSessionError
 
     def discard_session(
         self,

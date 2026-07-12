@@ -1,5 +1,7 @@
+import re
 from collections import defaultdict
-from datetime import date, datetime, timedelta, timezone
+from dataclasses import replace
+from datetime import date, datetime, time, timedelta, timezone
 from enum import Enum
 from typing import Literal
 
@@ -190,6 +192,86 @@ def discard():
     _show_feedback(Feedback.DISCARD, session=session)
 
 
+LAST_PATTERN = re.compile(r"^(\d+)([dw])$")
+
+
+def _parse_iso_date(value: str, flag: str) -> date:
+    try:
+        return datetime.strptime(value, "%Y-%m-%d").date()
+    except ValueError:
+        raise typer.BadParameter(
+            f"Invalid date '{value}' for {flag}; expected YYYY-MM-DD."
+        )
+
+
+def _local_midnight(day: date) -> datetime:
+    return datetime.combine(day, time()).astimezone()
+
+
+def _resolve_window(
+    since: str | None,
+    until: str | None,
+    last: str | None,
+) -> tuple[datetime | None, datetime | None]:
+    """Translate --since/--until/--last into a [start, end) datetime window."""
+    if last is not None:
+        if since is not None or until is not None:
+            raise typer.BadParameter("--last cannot be combined with --since/--until")
+        match = LAST_PATTERN.match(last)
+        if match is None or int(match.group(1)) < 1:
+            raise typer.BadParameter(
+                f"Invalid duration '{last}' for --last; expected e.g. 30d or 8w."
+            )
+        count, unit = int(match.group(1)), match.group(2)
+        days = count * 7 if unit == "w" else count
+        start_day = date.today() - timedelta(days=days - 1)
+        return _local_midnight(start_day), datetime.now(timezone.utc)
+
+    since_day = _parse_iso_date(since, "--since") if since is not None else None
+    until_day = _parse_iso_date(until, "--until") if until is not None else None
+    if since_day is not None and until_day is not None and since_day > until_day:
+        raise typer.BadParameter(
+            f"--since ({since_day}) must not be after --until ({until_day})."
+        )
+    start = _local_midnight(since_day) if since_day is not None else None
+    end = (
+        _local_midnight(until_day + timedelta(days=1))
+        if until_day is not None
+        else None
+    )
+    return start, end
+
+
+def _clip_sessions(
+    sessions: list[Session],
+    start: datetime | None,
+    end: datetime | None,
+) -> list[Session]:
+    """Drop sessions outside [start, end) and clamp partially overlapping ones."""
+    now = datetime.now(timezone.utc)
+    clipped: list[Session] = []
+    for session in sessions:
+        stopped_at = session.stopped_at
+        if stopped_at is None:
+            stopped_at = now if end is None else min(now, end)
+        if (start is not None and stopped_at <= start) or (
+            end is not None and session.started_at >= end
+        ):
+            continue
+        started_at = session.started_at
+        if start is not None and started_at < start:
+            started_at = start
+        if end is not None and stopped_at > end:
+            stopped_at = end
+        if started_at == session.started_at and stopped_at == session.stopped_at:
+            clipped.append(session)
+        else:
+            clipped.append(
+                replace(session, started_at=started_at, stopped_at=stopped_at)
+            )
+    return clipped
+
+
 def _session_seconds(session: Session, now: datetime) -> float:
     end = session.stopped_at or now
     return max(0.0, (end - session.started_at).total_seconds())
@@ -217,6 +299,7 @@ def _render_summary(
     sessions: list[Session],
     daily: dict[date, float],
     total_seconds: float,
+    window: tuple[date, date] | None = None,
 ) -> Table:
     grid = Table.grid(padding=(0, 2))
     grid.add_column(style="dim", justify="right")
@@ -234,6 +317,8 @@ def _render_summary(
             _format_seconds(total_seconds / active_days),
         )
     grid.add_row("Since", f"{first_started:%b %-d, %Y}")
+    if window is not None:
+        grid.add_row("Window", f"{window[0]:%b %-d, %Y} – {window[1]:%b %-d, %Y}")
     return grid
 
 
@@ -328,7 +413,25 @@ def report(
         max=52,
         help="Number of weeks shown in the activity heatmap.",
     ),
+    since: str | None = typer.Option(
+        None,
+        "--since",
+        help="Only count time from this date (YYYY-MM-DD, local, inclusive).",
+    ),
+    until: str | None = typer.Option(
+        None,
+        "--until",
+        help="Only count time up to this date (YYYY-MM-DD, local, inclusive).",
+    ),
+    last: str | None = typer.Option(
+        None,
+        "--last",
+        help="Only count time from the last N days/weeks, e.g. 30d or 8w.",
+    ),
 ):
+    window_start, window_end = _resolve_window(since, until, last)
+    window_active = window_start is not None or window_end is not None
+
     with Connection() as connection:
         sessions = connection.get_sessions()
         focused = connection.get_sessions(project) if project is not None else sessions
@@ -343,6 +446,26 @@ def report(
         )
         raise typer.Exit()
 
+    window = None
+    if window_active:
+        sessions = _clip_sessions(sessions, window_start, window_end)
+        focused = (
+            _clip_sessions(focused, window_start, window_end)
+            if project is not None
+            else sessions
+        )
+        if not sessions or not focused:
+            console.print("[bold yellow]No sessions in the selected period.[/]")
+            raise typer.Exit()
+        window = (
+            window_start.astimezone().date()
+            if window_start is not None
+            else min(s.started_at for s in sessions).astimezone().date(),
+            (window_end - timedelta(microseconds=1)).astimezone().date()
+            if window_end is not None
+            else date.today(),
+        )
+
     now = datetime.now(timezone.utc)
     totals: defaultdict[str, float] = defaultdict(float)
     for session in sessions:
@@ -352,7 +475,7 @@ def report(
     daily = _seconds_per_day(focused)
 
     body = Group(
-        _render_summary(focused, daily, focused_total),
+        _render_summary(focused, daily, focused_total, window),
         Text(),
         _render_allocation(dict(totals), grand_total, project),
         Text(),

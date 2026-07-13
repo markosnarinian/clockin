@@ -14,6 +14,7 @@ from clockin.exceptions import (
     ActiveSessionError,
     NoActiveSessionError,
     NoSessionError,
+    NoSuchSessionError,
 )
 from clockin.helpers import (
     Period,
@@ -39,6 +40,7 @@ class Feedback(Enum):
     START = "start"
     RESUME = "resume"
     DISCARD = "discard"
+    REMOVE = "remove"
     STOP = "stop"
     STATUS = "status"
 
@@ -68,6 +70,11 @@ def _show_feedback(feedback: Feedback, *, session: Session | None):
             title = "Discarded"
             accent = "red"
             status = "Discarded"
+
+        case Feedback.REMOVE:
+            title = "Removed"
+            accent = "red"
+            status = "Removed"
 
         case Feedback.STATUS:
             title = "Status"
@@ -159,6 +166,21 @@ def discard():
         raise typer.Exit()
 
     _show_feedback(Feedback.DISCARD, session=session)
+
+
+@app.command()
+def remove(session_id: str = typer.Argument()):
+    try:
+        with Connection() as connection:
+            session = connection.get_session_by_id(session_id)
+            connection.remove_session(session_id)
+    except NoSuchSessionError:
+        console.print(
+            f"[bold yellow]No session found with the following id: '{session_id}'.[/]"
+        )
+        raise typer.Exit()
+
+    _show_feedback(Feedback.REMOVE, session=session)
 
 
 def _render_summary(

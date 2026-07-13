@@ -234,11 +234,11 @@ def list_sessions(
         raise typer.Exit()
 
     table = Table(show_header=True, header_style="dim", box=None, padding=(0, 2))
-    table.add_column("Session")
+    table.add_column("Session", no_wrap=True, min_width=36)
     table.add_column("Project")
     table.add_column("Started")
     table.add_column("Stopped")
-    table.add_column("Duration", justify="right")
+    table.add_column("Duration")
 
     for session in reversed(sessions[-limit:]):
         active = session.stopped_at is None

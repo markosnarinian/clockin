@@ -169,11 +169,34 @@ def discard():
 
 
 @app.command()
-def remove(session_id: str = typer.Argument()):
+def remove(
+    session_id: str | None = typer.Argument(None),
+    last: bool = typer.Option(
+        False,
+        "--last",
+        help="Remove the last session.",
+    ),
+):
+    if last and session_id is not None:
+        raise typer.BadParameter(
+            "Provide either a session id or pas the --last flag, not both."
+        )
+    if not last and session_id is None:
+        raise typer.BadParameter("Missing argument 'SESSION_ID'.")
+
     try:
         with Connection() as connection:
+            if last:
+                last_session = connection.get_last_session()
+                if last_session is None:
+                    raise NoSessionError
+                session_id = last_session.id
+            assert session_id is not None
             session = connection.get_session_by_id(session_id)
             connection.remove_session(session_id)
+    except NoSessionError:
+        console.print("[bold yellow]No session to remove.[/]")
+        raise typer.Exit()
     except NoSuchSessionError:
         console.print(
             f"[bold yellow]No session found with the following id: '{session_id}'.[/]"

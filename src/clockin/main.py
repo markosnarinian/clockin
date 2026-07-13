@@ -234,7 +234,7 @@ def list_sessions(
         raise typer.Exit()
 
     table = Table(show_header=True, header_style="dim", box=None, padding=(0, 2))
-    table.add_column("Session", no_wrap=True, min_width=36)
+    table.add_column("Session")
     table.add_column("Project")
     table.add_column("Started")
     table.add_column("Stopped")

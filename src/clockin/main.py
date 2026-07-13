@@ -206,6 +206,57 @@ def remove(
     _show_feedback(Feedback.REMOVE, session=session)
 
 
+@app.command(name="list")
+def list_sessions(
+    project: str | None = typer.Option(
+        None,
+        "--project",
+        "-p",
+        help="Only list sessions for this project.",
+    ),
+    limit: int = typer.Option(
+        20,
+        "--limit",
+        "-n",
+        min=1,
+        help="Maximum number of sessions shown, most recent first.",
+    ),
+):
+    with Connection() as connection:
+        sessions = connection.get_sessions(project)
+
+    if not sessions:
+        if project is not None:
+            console.print(
+                f"[bold yellow]No sessions found for project '{escape(project)}'.[/]"
+            )
+        else:
+            console.print("[bold yellow]No sessions logged yet.[/]")
+        raise typer.Exit()
+
+    table = Table(show_header=True, header_style="dim", box=None, padding=(0, 2))
+    table.add_column("Session")
+    table.add_column("Project")
+    table.add_column("Started")
+    table.add_column("Stopped")
+    table.add_column("Duration", justify="right")
+
+    for session in reversed(sessions[-limit:]):
+        active = session.stopped_at is None
+        table.add_row(
+            f"[dim white]{escape(session.id)}[/]",
+            f"[bold white]{escape(session.project)}[/]",
+            _format_time(session.started_at),
+            "[bold green]Active[/]" if active else _format_time(session.stopped_at),
+            _format_duration(session.started_at, session.stopped_at),
+        )
+
+    title = "Sessions" if project is None else f"Sessions · {escape(project)}"
+    if len(sessions) > limit:
+        title += f" (showing {limit} of {len(sessions)})"
+    console.print(Panel.fit(table, title=f"[bold cyan]{title}[/]", border_style="cyan"))
+
+
 def _render_summary(
     sessions: list[Session],
     daily: dict[date, float],

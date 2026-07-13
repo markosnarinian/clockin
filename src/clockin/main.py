@@ -177,6 +177,12 @@ def remove(
         "--last",
         help="Remove the last session.",
     ),
+    yes: bool = typer.Option(
+        False,
+        "--yes",
+        "-y",
+        help="Skip the confirmation prompt.",
+    ),
 ):
     if last and session_id is not None:
         raise typer.BadParameter(
@@ -193,6 +199,17 @@ def remove(
                     raise NoSessionError
                 session_id = last_session.id
             assert session_id is not None
+            target = connection.get_session_by_id(session_id)
+            if target is None:
+                raise NoSuchSessionError
+            if not yes:
+                confirmed = typer.confirm(
+                    f"Remove session '{target.id}' "
+                    f"(project '{target.project}', started {_format_time_compact(target.started_at)})?"
+                )
+                if not confirmed:
+                    console.print("[bold yellow]Removal cancelled.[/]")
+                    raise typer.Exit()
             session = connection.remove_session(session_id)
     except NoSessionError:
         console.print("[bold yellow]No session to remove.[/]")

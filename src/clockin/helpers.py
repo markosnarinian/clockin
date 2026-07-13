@@ -1,9 +1,10 @@
+import json
 import re
 from collections import defaultdict
-from dataclasses import replace
+from dataclasses import fields, replace
 from datetime import date, datetime, time, timedelta, timezone
 from enum import Enum
-from typing import Literal
+from typing import Any, Literal, get_type_hints
 
 import typer
 
@@ -18,6 +19,62 @@ class Period(str, Enum):
     MONTH = "month"
     QUARTER = "quarter"
     YEAR = "year"
+
+
+def serialize_session(session: Session) -> str:
+    """Serialize a Session into a JSON string.
+
+    Datetimes are encoded as ISO 8601 strings; None is preserved as null.
+    """
+    payload: dict[str, Any] = {}
+    for field in fields(Session):
+        value = getattr(session, field.name)
+        if isinstance(value, datetime):
+            value = value.isoformat()
+        payload[field.name] = value
+    return json.dumps(payload)
+
+
+def deserialize_session(data: str) -> Session:
+    """Deserialize a JSON string into a Session.
+
+    The payload is validated against the Session dataclass: it must contain
+    exactly its fields, with matching types. Datetime fields must be
+    timezone-aware ISO 8601 strings. Raises ValueError on invalid input.
+    """
+    try:
+        payload = json.loads(data)
+    except json.JSONDecodeError as error:
+        raise ValueError(f"Invalid JSON: {error}") from error
+    if not isinstance(payload, dict):
+        raise ValueError("Expected a JSON object")
+
+    hints = get_type_hints(Session)
+    if missing := hints.keys() - payload.keys():
+        raise ValueError(f"Missing fields: {', '.join(sorted(missing))}")
+    if extra := payload.keys() - hints.keys():
+        raise ValueError(f"Unexpected fields: {', '.join(sorted(extra))}")
+
+    values: dict[str, Any] = {}
+    for name, expected in hints.items():
+        value = payload[name]
+        is_datetime_field = expected is datetime or expected == datetime | None
+        if is_datetime_field and isinstance(value, str):
+            try:
+                value = datetime.fromisoformat(value)
+            except ValueError as error:
+                raise ValueError(
+                    f"Invalid datetime for '{name}': {payload[name]!r}"
+                ) from error
+        if not isinstance(value, expected):
+            raise ValueError(
+                f"Invalid type for '{name}': "
+                f"expected {expected}, got {type(value).__name__}"
+            )
+        if isinstance(value, datetime) and value.tzinfo is None:
+            raise ValueError(f"Datetime for '{name}' must be timezone-aware")
+        values[name] = value
+    return Session(**values)
 
 
 def _format_seconds(total_seconds: float) -> str:

@@ -208,16 +208,20 @@ class Connection:
         session = self._build_session(result)
         return session
 
-    def remove_session(self, session_id: str):
+    def remove_session(self, session_id: str) -> Session:
         cursor = self._connection.execute(
             """
             DELETE FROM sessions
             WHERE id = ?
+            RETURNING id, project, started_at, stopped_at
             """,
             (session_id,),
         )
-        if cursor.rowcount == 0:
+        result = cursor.fetchone()
+        if result is None:
             raise NoSuchSessionError
+        session = self._build_session(result)
+        return session
 
     def discard_session(
         self,

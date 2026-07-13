@@ -192,8 +192,7 @@ def remove(
                     raise NoSessionError
                 session_id = last_session.id
             assert session_id is not None
-            session = connection.get_session_by_id(session_id)
-            connection.remove_session(session_id)
+            session = connection.remove_session(session_id)
     except NoSessionError:
         console.print("[bold yellow]No session to remove.[/]")
         raise typer.Exit()

@@ -58,6 +58,13 @@ def _format_time(value: datetime | Literal["now"] | None) -> str:
     return f"{local_value:%b %-d, %Y %-I:%M %p} ([dim white]{relative}[/])"
 
 
+def _format_time_compact(value: datetime) -> str:
+    local_value = value.astimezone()
+    if local_value.year == datetime.now().year:
+        return f"{local_value:%b %-d, %-I:%M %p}"
+    return f"{local_value:%b %-d, %Y %-I:%M %p}"
+
+
 def _parse_iso_date(value: str, flag: str) -> date:
     try:
         return datetime.strptime(value, "%Y-%m-%d").date()

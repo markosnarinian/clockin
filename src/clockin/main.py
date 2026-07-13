@@ -22,6 +22,7 @@ from clockin.helpers import (
     _format_duration,
     _format_seconds,
     _format_time,
+    _format_time_compact,
     _resolve_window,
     _seconds_per_day,
     _session_seconds,
@@ -245,8 +246,10 @@ def list_sessions(
         table.add_row(
             f"[dim white]{escape(session.id)}[/]",
             f"[bold white]{escape(session.project)}[/]",
-            _format_time(session.started_at),
-            "[bold green]Active[/]" if active else _format_time(session.stopped_at),
+            _format_time_compact(session.started_at),
+            "[bold green]Active[/]"
+            if active
+            else _format_time_compact(session.stopped_at),  # pyright: ignore[reportArgumentType]
             _format_duration(session.started_at, session.stopped_at),
         )
 

@@ -73,7 +73,7 @@ def _show_feedback(feedback: Feedback, *, session: Session | None):
             status = "Discarded"
 
         case Feedback.REMOVE:
-            title = "Removed"
+            title = "Removed session"
             accent = "red"
             status = "Removed"
 
@@ -113,6 +113,23 @@ def _show_feedback(feedback: Feedback, *, session: Session | None):
             details,
             title=f"[bold {accent}]{title}[/]",
             border_style=accent,
+        )
+    )
+
+
+def _show_project_removed_feedback(project: str, session_count: int):
+    details = Table.grid(padding=(0, 2))
+    details.add_column(style="dim", justify="right")
+    details.add_column()
+    details.add_row("Status", "[bold red]Removed[/]")
+    details.add_row("Project", f"[bold white]{escape(project)}[/]")
+    details.add_row("Sessions", str(session_count))
+
+    console.print(
+        Panel.fit(
+            details,
+            title="[bold red]Removed project[/]",
+            border_style="red",
         )
     )
 
@@ -171,7 +188,10 @@ def discard():
 
 @app.command()
 def remove(
-    session_id: str | None = typer.Argument(None),
+    session_or_project_id: str | None = typer.Argument(
+        None,
+        help="Session id or project to remove.",
+    ),
     last: bool = typer.Option(
         False,
         "--last",
@@ -184,12 +204,12 @@ def remove(
         help="Skip the confirmation prompt.",
     ),
 ):
-    if last and session_id is not None:
+    if last and session_or_project_id is not None:
         raise typer.BadParameter(
-            "Provide either a session id or pas the --last flag, not both."
+            "Provide either a session or project id or pass the --last flag, not both."
         )
-    if not last and session_id is None:
-        raise typer.BadParameter("Missing argument 'SESSION_ID'.")
+    if not last and session_or_project_id is None:
+        raise typer.BadParameter("Missing argument 'SESSION_OR_PROJECT_ID'.")
 
     try:
         with Connection() as connection:
@@ -197,30 +217,49 @@ def remove(
                 last_session = connection.get_last_session()
                 if last_session is None:
                     raise NoSessionError
-                session_id = last_session.id
-            assert session_id is not None
-            target = connection.get_session_by_id(session_id)
-            if target is None:
+                session_or_project_id = last_session.id
+            assert session_or_project_id is not None
+            target = connection.get_session_by_id(session_or_project_id)
+            project_sessions = (
+                connection.get_sessions(session_or_project_id) if target is None else []
+            )
+            if target is None and not project_sessions:
                 raise NoSuchSessionError
             if not yes:
-                confirmed = typer.confirm(
-                    f"Remove session '{target.id}' "
-                    f"(project '{target.project}', started {_format_time_compact(target.started_at)})?"
-                )
-                if not confirmed:
+                if target is not None:
+                    prompt = (
+                        f"Remove session '{target.id}' "
+                        f"(project '{target.project}', started {_format_time_compact(target.started_at)})?"
+                    )
+                else:
+                    count = len(project_sessions)
+                    prompt = (
+                        f"Remove project '{session_or_project_id}' and its "
+                        f"{count} session{'s' if count != 1 else ''}?"
+                    )
+                if not typer.confirm(prompt):
                     console.print("[bold yellow]Removal cancelled.[/]")
                     raise typer.Exit()
-            session = connection.remove_session(session_id)
+            if target is not None:
+                session = connection.remove_session(session_or_project_id)
+                removed_project = None
+            else:
+                removed_sessions = connection.remove_project(session_or_project_id)
+                removed_project = session_or_project_id
     except NoSessionError:
         console.print("[bold yellow]No session to remove.[/]")
         raise typer.Exit()
     except NoSuchSessionError:
         console.print(
-            f"[bold yellow]No session found with the following id: '{session_id}'.[/]"
+            "[bold yellow]No session or project found matching "
+            f"'{escape(str(session_or_project_id))}'.[/]"
         )
         raise typer.Exit()
 
-    _show_feedback(Feedback.REMOVE, session=session)
+    if removed_project is None:
+        _show_feedback(Feedback.REMOVE, session=session)
+    else:
+        _show_project_removed_feedback(removed_project, len(removed_sessions))
 
 
 @app.command(name="list")

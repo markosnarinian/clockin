@@ -223,6 +223,17 @@ class Connection:
         session = self._build_session(result)
         return session
 
+    def remove_project(self, project: str) -> list[Session]:
+        cursor = self._connection.execute(
+            """
+            DELETE FROM sessions
+            WHERE project = ?
+            RETURNING id, project, started_at, stopped_at
+            """,
+            (project,),
+        )
+        return [self._build_session(row) for row in cursor.fetchall()]
+
     def discard_session(
         self,
     ):

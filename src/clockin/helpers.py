@@ -108,7 +108,7 @@ def _format_time(value: datetime | Literal["now"] | None) -> str:
         local_value = value.astimezone()
         now = datetime.now(timezone.utc)
         distance = _format_duration(min(value, now), max(value, now))
-        relative = f"{distance} ago"
+        relative = "now" if distance == "0s" else f"{distance} ago"
     else:
         local_value = datetime.now()
         relative = "now"

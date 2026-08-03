@@ -13,8 +13,17 @@ It took me this long to build because I wanted to create proper apps for all pla
 **Installation**
 
 ```sh
-uv tool install git+https://github.com/markosnarinian/clockin
+uv tool install clockin-tracker
 ```
+
+Alternatively, install it with `pipx`:
+
+```sh
+pipx install clockin-tracker
+```
+
+The package is published on PyPI as `clockin-tracker`, while the installed
+command and Python package remain `clockin`.
 
 **For usage instructions**
 

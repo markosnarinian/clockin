@@ -1,6 +1,7 @@
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from enum import Enum
+from importlib.metadata import version as package_version
 
 import typer
 from rich.console import Console, Group
@@ -37,6 +38,25 @@ app = typer.Typer()
 console = Console()
 
 
+def _show_version(value: bool):
+    if value:
+        typer.echo(f"clockin {package_version('clockin-tracker')}")
+        raise typer.Exit()
+
+
+@app.callback()
+def main(
+    version: bool = typer.Option(
+        False,
+        "--version",
+        callback=_show_version,
+        is_eager=True,
+        help="Show the version and exit.",
+    ),
+):
+    pass
+
+
 class Feedback(Enum):
     START = "start"
     RESUME = "resume"
@@ -44,6 +64,12 @@ class Feedback(Enum):
     REMOVE = "remove"
     STOP = "stop"
     STATUS = "status"
+
+
+@app.command()
+def version():
+    """Show the version and exit."""
+    typer.echo(f"clockin {package_version('clockin-tracker')}")
 
 
 def _show_feedback(feedback: Feedback, *, session: Session | None):

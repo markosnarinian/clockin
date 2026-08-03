@@ -233,19 +233,16 @@ def remove(
                     )
                 else:
                     count = len(project_sessions)
-                    prompt = (
-                        f"Remove project '{session_or_project_id}' and its "
-                        f"{count} session{'s' if count != 1 else ''}?"
-                    )
+                    prompt = f"Remove all {count} sessions of project '{session_or_project_id}'?"
                 if not typer.confirm(prompt):
                     console.print("[bold yellow]Removal cancelled.[/]")
                     raise typer.Exit()
             if target is not None:
-                session = connection.remove_session(session_or_project_id)
-                removed_project = None
+                removed: Session | list[Session] = connection.remove_session(
+                    session_or_project_id
+                )
             else:
-                removed_sessions = connection.remove_project(session_or_project_id)
-                removed_project = session_or_project_id
+                removed = connection.remove_project(session_or_project_id)
     except NoSessionError:
         console.print("[bold yellow]No session to remove.[/]")
         raise typer.Exit()
@@ -256,10 +253,10 @@ def remove(
         )
         raise typer.Exit()
 
-    if removed_project is None:
-        _show_feedback(Feedback.REMOVE, session=session)
+    if isinstance(removed, Session):
+        _show_feedback(Feedback.REMOVE, session=removed)
     else:
-        _show_project_removed_feedback(removed_project, len(removed_sessions))
+        _show_project_removed_feedback(session_or_project_id, len(removed))
 
 
 @app.command(name="list")

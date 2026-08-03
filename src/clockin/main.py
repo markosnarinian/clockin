@@ -72,6 +72,13 @@ def version():
     typer.echo(f"clockin {package_version('clockin-tracker')}")
 
 
+@app.command()
+def help(ctx: typer.Context):
+    """Show the help message and exit."""
+    assert ctx.parent is not None
+    typer.echo(ctx.parent.get_help())
+
+
 def _show_feedback(feedback: Feedback, *, session: Session | None):
     details = Table.grid(padding=(0, 2))
     details.add_column(style="dim", justify="right")

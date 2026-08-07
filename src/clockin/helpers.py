@@ -32,7 +32,20 @@ def serialize_session(session: Session) -> str:
         if isinstance(value, datetime):
             value = value.isoformat()
         payload[field.name] = value
-    return json.dumps(payload)
+    return json.dumps(payload, indent=2) + "\n"
+
+
+def serialize_new_session(
+    project: str,
+    started_at: datetime,
+    stopped_at: datetime,
+) -> str:
+    payload = {
+        "project": project,
+        "started_at": started_at.isoformat(),
+        "stopped_at": stopped_at.isoformat(),
+    }
+    return json.dumps(payload, indent=2) + "\n"
 
 
 def deserialize_session(data: str) -> Session:
@@ -75,6 +88,46 @@ def deserialize_session(data: str) -> Session:
             raise ValueError(f"Datetime for '{name}' must be timezone-aware")
         values[name] = value
     return Session(**values)
+
+
+def deserialize_new_session(data: str) -> tuple[str, datetime, datetime]:
+    """Deserialize the editable representation of a new completed session."""
+    try:
+        payload = json.loads(data)
+    except json.JSONDecodeError as error:
+        raise ValueError(f"Invalid JSON: {error}") from error
+    if not isinstance(payload, dict):
+        raise ValueError("Expected a JSON object")
+
+    expected = {"project", "started_at", "stopped_at"}
+    if missing := expected - payload.keys():
+        raise ValueError(f"Missing fields: {', '.join(sorted(missing))}")
+    if extra := payload.keys() - expected:
+        raise ValueError(f"Unexpected fields: {', '.join(sorted(extra))}")
+
+    project = payload["project"]
+    if not isinstance(project, str):
+        raise ValueError(
+            f"Invalid type for 'project': expected str, got {type(project).__name__}"
+        )
+
+    parsed_datetimes: list[datetime] = []
+    for name in ("started_at", "stopped_at"):
+        value = payload[name]
+        if not isinstance(value, str):
+            raise ValueError(
+                f"Invalid type for '{name}': expected datetime, "
+                f"got {type(value).__name__}"
+            )
+        try:
+            parsed = datetime.fromisoformat(value)
+        except ValueError as error:
+            raise ValueError(f"Invalid datetime for '{name}': {value!r}") from error
+        if parsed.tzinfo is None:
+            raise ValueError(f"Datetime for '{name}' must be timezone-aware")
+        parsed_datetimes.append(parsed)
+
+    return project, parsed_datetimes[0], parsed_datetimes[1]
 
 
 def _format_seconds(total_seconds: float) -> str:

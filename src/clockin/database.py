@@ -116,14 +116,19 @@ class Connection:
             result = self._build_session(result)
         return result
 
-    def get_last_session(self) -> Session | None:
-        cursor = self._connection.execute(
-            """
+    def get_last_session(self, project: str | None = None) -> Session | None:
+        query = """
                 SELECT id, project, started_at, stopped_at
                 FROM sessions
-                ORDER BY started_at DESC
-                LIMIT 1
                 """
+        parameters = ()
+        if project is not None:
+            query += "\nWHERE project = ?"
+            parameters = (project,)
+        query += "\nORDER BY started_at DESC\nLIMIT 1"
+        cursor = self._connection.execute(
+            query,
+            parameters,
         )
         result = cursor.fetchone()
         if result is not None:
@@ -165,6 +170,65 @@ class Connection:
         result = cursor.fetchone()
         session = self._build_session(result)
         return session
+
+    def add_session(
+        self,
+        project: str,
+        started_at: datetime,
+        stopped_at: datetime,
+    ) -> Session:
+        cursor = self._connection.execute(
+            """
+            INSERT INTO sessions (id, project, started_at, stopped_at)
+            VALUES (?, ?, ?, ?)
+            RETURNING id, project, started_at, stopped_at
+            """,
+            (
+                str(uuid4()),
+                project,
+                int(started_at.timestamp()),
+                int(stopped_at.timestamp()),
+            ),
+        )
+        result = cursor.fetchone()
+        return self._build_session(result)
+
+    def update_session(self, session: Session) -> Session:
+        if session.stopped_at is None:
+            cursor = self._connection.execute(
+                """
+                SELECT id
+                FROM sessions
+                WHERE stopped_at IS NULL AND id != ?
+                LIMIT 1
+                """,
+                (session.id,),
+            )
+            if cursor.fetchone() is not None:
+                raise ActiveSessionError
+
+        cursor = self._connection.execute(
+            """
+            UPDATE sessions
+            SET project = ?, started_at = ?, stopped_at = ?
+            WHERE id = ?
+            RETURNING id, project, started_at, stopped_at
+            """,
+            (
+                session.project,
+                int(session.started_at.timestamp()),
+                (
+                    int(session.stopped_at.timestamp())
+                    if session.stopped_at is not None
+                    else None
+                ),
+                session.id,
+            ),
+        )
+        result = cursor.fetchone()
+        if result is None:
+            raise NoSuchSessionError
+        return self._build_session(result)
 
     def stop_session(
         self,

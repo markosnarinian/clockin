@@ -2,6 +2,12 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from enum import Enum
 from importlib.metadata import version as package_version
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import tempfile
+from typing import NoReturn
 
 import typer
 from rich.console import Console, Group
@@ -27,6 +33,10 @@ from clockin.helpers import (
     _resolve_window,
     _seconds_per_day,
     _session_seconds,
+    deserialize_new_session,
+    deserialize_session,
+    serialize_new_session,
+    serialize_session,
 )
 
 HEATMAP_EMPTY = "grey23"
@@ -58,6 +68,8 @@ def main(
 
 
 class Feedback(Enum):
+    ADD = "add"
+    EDIT = "edit"
     START = "start"
     RESUME = "resume"
     DISCARD = "discard"
@@ -90,6 +102,16 @@ def _show_feedback(feedback: Feedback, *, session: Session | None):
     status = None
 
     match feedback:
+        case Feedback.ADD:
+            title = "Added session"
+            accent = "green"
+            status = "Added"
+
+        case Feedback.EDIT:
+            title = "Edited session"
+            accent = "cyan"
+            status = "Active" if session.stopped_at is None else "Updated"
+
         case Feedback.START:
             title = "Started"
             accent = "green"
@@ -148,6 +170,136 @@ def _show_feedback(feedback: Feedback, *, session: Session | None):
             border_style=accent,
         )
     )
+
+
+def _abort(message: str) -> NoReturn:
+    typer.echo(f"Error: {message}", err=True)
+    raise typer.Exit(code=1)
+
+
+def _edit_document(contents: str) -> str:
+    editor_value = os.environ.get("VISUAL") or os.environ.get("EDITOR")
+    if not editor_value:
+        _abort("Set $VISUAL or $EDITOR to edit sessions.")
+    try:
+        editor = shlex.split(editor_value)
+    except ValueError as error:
+        _abort(f"Invalid editor command: {error}")
+    if not editor:
+        _abort("$VISUAL or $EDITOR must not be empty.")
+
+    path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            suffix=".json",
+            prefix="clockin-",
+            delete=False,
+        ) as file:
+            file.write(contents)
+            path = Path(file.name)
+        try:
+            result = subprocess.run([*editor, str(path)], check=False)
+        except OSError as error:
+            _abort(f"Could not launch editor '{editor[0]}': {error}")
+        if result.returncode != 0:
+            _abort(
+                f"Editor exited with status {result.returncode}; session was not saved."
+            )
+        return path.read_text(encoding="utf-8")
+    finally:
+        if path is not None:
+            path.unlink(missing_ok=True)
+
+
+def _validate_session_times(session: Session) -> None:
+    if not session.project.strip():
+        raise ValueError("'project' must not be empty")
+    if session.stopped_at is not None and session.stopped_at <= session.started_at:
+        raise ValueError("'stopped_at' must be after 'started_at'")
+
+
+@app.command()
+def add(project: str = typer.Argument(help="Initial project for the new session.")):
+    """Add a completed session using $VISUAL or $EDITOR."""
+    now = datetime.now().astimezone().replace(microsecond=0)
+    contents = serialize_new_session(project, now, now)
+    edited = _edit_document(contents)
+    try:
+        edited_project, started_at, stopped_at = deserialize_new_session(edited)
+        session = Session("", edited_project, started_at, stopped_at)
+        _validate_session_times(session)
+    except ValueError as error:
+        _abort(f"Invalid session: {error}")
+
+    with Connection() as connection:
+        session = connection.add_session(edited_project, started_at, stopped_at)
+    _show_feedback(Feedback.ADD, session=session)
+
+
+@app.command()
+def edit(
+    session_or_project: str | None = typer.Argument(
+        None,
+        help="Session id or project whose most recent session should be edited.",
+    ),
+    last: bool = typer.Option(
+        False,
+        "--last",
+        help="Edit the last session.",
+    ),
+):
+    """Edit a session using $VISUAL or $EDITOR."""
+    if last and session_or_project is not None:
+        raise typer.BadParameter(
+            "Provide either a session or project or pass the --last flag, not both."
+        )
+    if not last and session_or_project is None:
+        raise typer.BadParameter("Missing argument 'SESSION_OR_PROJECT'.")
+
+    with Connection() as connection:
+        if last:
+            original = connection.get_last_session()
+        else:
+            assert session_or_project is not None
+            original = connection.get_session_by_id(session_or_project)
+            if original is None:
+                original = connection.get_last_session(session_or_project)
+
+    if original is None:
+        if last:
+            console.print("[bold yellow]No session to edit.[/]")
+        else:
+            console.print(
+                "[bold yellow]No session or project found matching "
+                f"'{escape(str(session_or_project))}'.[/]"
+            )
+        raise typer.Exit()
+
+    serialized = serialize_session(original)
+    edited_document = _edit_document(serialized)
+    try:
+        edited = deserialize_session(edited_document)
+        if edited.id != original.id:
+            raise ValueError("'id' cannot be changed")
+        _validate_session_times(edited)
+    except ValueError as error:
+        _abort(f"Invalid session: {error}")
+
+    if edited == original:
+        console.print("[bold yellow]No changes made.[/]")
+        raise typer.Exit()
+
+    try:
+        with Connection() as connection:
+            edited = connection.update_session(edited)
+    except ActiveSessionError:
+        _abort("Cannot make this session active while another session is active.")
+    except NoSuchSessionError:
+        _abort("The session no longer exists.")
+
+    _show_feedback(Feedback.EDIT, session=edited)
 
 
 def _show_project_removed_feedback(project: str, session_count: int):
